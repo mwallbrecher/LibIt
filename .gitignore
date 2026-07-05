@@ -1,0 +1,27 @@
+# Secrets - server-side only (spec §14)
+.env
+.env.*
+.env.local
+*.env
+*.env.*
+!.env.example
+!.env.*.example
+!.env.example.*
+
+# Generated Xcode project (source of truth is ios/project.yml)
+ios/LibIt.xcodeproj/
+ios/*.xcworkspace/
+ios/DerivedData/
+.build/
+build/
+DerivedData/
+.DS_Store
+
+# Supabase local
+supabase/.branches/
+supabase/.temp/
+supabase/.env
+supabase/.env.*
+
+# Node / Deno tooling caches
+node_modules/

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+blocked_paths=()
+
+while IFS= read -r path; do
+  name="$(basename "$path")"
+  case "$name" in
+    .env|.env.*|*.env|*.env.*)
+      case "$name" in
+        .env.example|.env.*.example|.env.example.*)
+          ;;
+        *)
+          blocked_paths+=("$path")
+          ;;
+      esac
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+if ((${#blocked_paths[@]} > 0)); then
+  echo "Refusing to commit environment/secret files:" >&2
+  printf '  %s\n' "${blocked_paths[@]}" >&2
+  echo "Use .env.example for placeholders only." >&2
+  exit 1
+fi
+
+secret_patterns='(OPENAI_API_KEY|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_ANON_KEY|GOOGLE_MAPS_API_KEY|GEMINI_API_KEY|ANTHROPIC_API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY)[[:space:]]*=[[:space:]]*["'\'']?[^"'\''[:space:]<>{}]+'
+
+if git diff --cached --no-ext-diff --unified=0 -- . ':!*.md' ':!*.example' ':!*.sample' ':!*example*' \
+  | grep -E '^\+' \
+  | grep -Ev '^\+\+\+' \
+  | grep -Eiq "$secret_patterns"; then
+  echo "Refusing to commit staged content that looks like a real secret." >&2
+  echo "Move real values to an ignored .env file and keep examples as placeholders." >&2
+  exit 1
+fi

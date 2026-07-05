@@ -1,0 +1,73 @@
+# XcodeGen spec — generates LibIt.xcodeproj reproducibly (no binary project in git).
+#   brew install xcodegen && cd ios && xcodegen generate && open LibIt.xcodeproj
+#
+# Two targets share an App Group + a Keychain access group so the dumb Share Extension
+# can read the user token the app wrote (spec §5, §14).
+
+name: LibIt
+options:
+  bundleIdPrefix: com.libit
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Signing — baked in so `xcodegen generate` never resets it.
+    DEVELOPMENT_TEAM: ASN2KAJ266
+    CODE_SIGN_STYLE: Automatic
+    # App Group + Keychain sharing are wired via the .entitlements files below.
+
+packages:
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: "2.0.0"
+
+targets:
+  LibItApp:
+    type: application
+    platform: iOS
+    sources: [LibItApp, Shared]
+    dependencies:
+      - package: Supabase
+        product: Supabase
+      # The app EMBEDS the extension (ships inside LibItApp.app/PlugIns).
+      - target: ShareExtension
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.libit.app
+        CODE_SIGN_ENTITLEMENTS: LibItApp/LibItApp.entitlements
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: LibIt
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Shows which of your saved places are near you."
+
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources: [ShareExtension, Shared]
+    dependencies:
+      - package: Supabase
+        product: Supabase
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.libit.app.share
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        INFOPLIST_FILE: ShareExtension/Info.plist
+
+# Explicit, shared scheme so a regenerate never drops the runnable app scheme.
+schemes:
+  LibItApp:
+    build:
+      targets:
+        LibItApp: all
+        ShareExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release
