@@ -28,6 +28,7 @@ struct NearbyMapView: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var category: MapCategory?
     @State private var query = ""
+    @State private var selectedPlace: AggregatedPlace?
 
     private var places: [AggregatedPlace] {
         var base = store.rankedPlaces.filter { $0.tag.hasCoords }
@@ -57,11 +58,15 @@ struct NearbyMapView: View {
                     ForEach(places) { p in
                         Annotation(p.tag.title,
                                    coordinate: .init(latitude: p.tag.lat!, longitude: p.tag.lng!)) {
-                            MapPin(emoji: p.tag.icon)
+                            Button { selectPlace(p) } label: {
+                                MapPin(emoji: p.tag.icon)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .ignoresSafeArea(edges: .top)
+                .onTapGesture { resetPanelToGallery() }
 
                 // top: search + filter, then recenter below on the right
                 VStack(spacing: 10) {
@@ -73,17 +78,9 @@ struct NearbyMapView: View {
                 }
                 .padding(.horizontal, 12).padding(.top, 6)
 
-                // bottom: blurred photo strip, lifted off the tab bar
                 VStack(spacing: 0) {
                     Spacer()
-                    if !nearby.isEmpty {
-                        strip
-                            .padding(.top, 10).padding(.bottom, 8)
-                            .background {
-                                // Blur extends all the way to the screen bottom (under the tab bar).
-                                Rectangle().fill(.ultraThinMaterial).ignoresSafeArea(edges: .bottom)
-                            }
-                    }
+                    slidingPanel
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -136,20 +133,87 @@ struct NearbyMapView: View {
         }
     }
 
-    // MARK: photo strip
+    // MARK: sliding panel
 
-    private var strip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(nearby.prefix(20)) { p in
-                    Button { openInMaps(p.tag) } label: { card(p) }.buttonStyle(.plain)
+    private var slidingPanel: some View {
+        VStack(spacing: 0) {
+            panelHandle
+
+            Group {
+                if let selectedPlace {
+                    placeDetail(selectedPlace)
+                } else {
+                    galleryPanel
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(panelBackground)
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private var panelHandle: some View {
+        Capsule()
+            .fill(Theme.inkSoft.opacity(0.42))
+            .frame(width: 46, height: 5)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var panelBackground: some View {
+        UnevenRoundedRectangle(
+            cornerRadii: .init(topLeading: 24, bottomLeading: 0, bottomTrailing: 0, topTrailing: 24),
+            style: .continuous
+        )
+        .fill(Color.white)
+        .shadow(color: .black.opacity(0.16), radius: 14, y: -2)
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private var galleryPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Nearby places")
+                    .font(Theme.brand(24, .semibold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text(nearby.count == 1 ? "1 place" : "\(nearby.count) places")
+                    .font(Theme.body(12, .semibold))
+                    .foregroundStyle(Theme.inkSoft)
+            }
+            .padding(.horizontal, 14)
+
+            if nearby.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "mappin.slash")
+                    Text("No mapped places yet")
+                        .font(Theme.body(14, .semibold))
+                    Spacer()
+                }
+                .foregroundStyle(Theme.inkSoft)
+                .padding(.horizontal, 14)
+                .frame(height: 160)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(nearby.prefix(20)) { p in
+                            Button { selectPlace(p) } label: { galleryCard(p) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .scrollClipDisabled()
+            }
         }
     }
 
-    private func card(_ p: AggregatedPlace) -> some View {
+    private func galleryCard(_ p: AggregatedPlace) -> some View {
         VStack(spacing: 0) {
             AsyncImage(url: p.tag.photoURL.flatMap(URL.init)) { phase in
                 if case .success(let img) = phase { img.resizable().aspectRatio(contentMode: .fill) }
@@ -174,13 +238,95 @@ struct NearbyMapView: View {
         .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
     }
 
+    private func placeDetail(_ p: AggregatedPlace) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                AsyncImage(url: p.tag.photoURL.flatMap(URL.init)) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Theme.accentSoft.overlay(Text(p.tag.icon).font(.system(size: 30)))
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(p.tag.title)
+                        .font(Theme.brand(24, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                    Text(detailSubtitle(p))
+                        .font(Theme.body(13))
+                        .foregroundStyle(Theme.inkSoft)
+                        .lineLimit(2)
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+
+            HStack(spacing: 10) {
+                if let rating = p.tag.rating {
+                    infoPill("★ \(String(format: "%.1f", rating))")
+                }
+                if let price = p.tag.priceLevel {
+                    infoPill(price)
+                }
+                infoPill(p.postCount == 1 ? "1 post" : "\(p.postCount) posts")
+                Button { openInMaps(p.tag) } label: {
+                    Label("Open in Maps", systemImage: "map.fill")
+                        .font(Theme.body(12, .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .foregroundStyle(.white)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+        }
+    }
+
+    private func infoPill(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.body(12, .semibold))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .background(Theme.surface, in: Capsule())
+    }
+
     private func subtitle(_ p: AggregatedPlace) -> String {
         if let here = loc.location { return distanceLabel(p, here) }
         if let r = p.tag.rating { return "★ \(String(format: "%.1f", r))" }
         return p.tag.city ?? ""
     }
 
+    private func detailSubtitle(_ p: AggregatedPlace) -> String {
+        var parts: [String] = []
+        if let here = loc.location { parts.append(distanceLabel(p, here)) }
+        if let city = p.tag.city { parts.append(city) }
+        if let price = p.tag.priceLevel { parts.append(price) }
+        return parts.isEmpty ? "Saved place" : parts.joined(separator: " · ")
+    }
+
     // MARK: actions
+
+    private func selectPlace(_ place: AggregatedPlace) {
+        withAnimation(.snappy(duration: 0.18)) {
+            selectedPlace = place
+        }
+    }
+
+    private func resetPanelToGallery() {
+        guard selectedPlace != nil else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            selectedPlace = nil
+        }
+    }
 
     private func openInMaps(_ tag: PlaceTag) {
         if let s = tag.mapsURI, let u = URL(string: s) { openURL(u); return }
